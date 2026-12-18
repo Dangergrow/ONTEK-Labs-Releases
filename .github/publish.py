@@ -84,7 +84,7 @@ def publish(m, folder):
                 sums.name: (sums.stat().st_size, hashlib.sha256(sums.read_bytes()).hexdigest())}
     rc = m["channel"] == "release-candidate"
     title = "Ontek Labs " + m["version"] + (" — Release Candidate" if rc else "")
-    notes = ("**Тестовый выпуск (Release Candidate).**\n\n" if rc else "") + m["notes"]
+    notes = ("Тестовый выпуск (Release Candidate).\n\n" if rc else "") + m["notes"]
     check(api("/branches/main")["commit"]["sha"] == sha, "Superseded request")
     releases = api("/releases?per_page=100")
     previous = next((r for r in releases if r["tag_name"] == tag), None)
