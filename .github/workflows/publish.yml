@@ -1,0 +1,23 @@
+name: Publish Windows release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/release.json']
+permissions:
+  contents: write
+concurrency:
+  group: publish-windows
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Dangergrow/ONTEK-Labs-Releases'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify installer, publish and check the public download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/publish.py
