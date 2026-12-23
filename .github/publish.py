@@ -42,6 +42,8 @@ def validate(m):
         check(re.fullmatch("[a-f0-9]{40}", p["sha"]) and 0 < p["size"] <= 100_000_000, "Bad part")
     check(sum(p["size"] for p in m["parts"]) == m["size"], "Bad total")
     check(m["notes"].strip(), "Missing notes")
+    if "promoteFrom" in m:
+        check(m["publishLatest"] and re.fullmatch("[a-f0-9]{40}", m["promoteFrom"]), "Bad preview source")
 
 
 def assemble(m, exe):
@@ -94,11 +96,30 @@ def publish(m, folder):
     for r in releases:
         if not r["draft"] and not r["prerelease"] and r["tag_name"] != tag:
             check(version(r["tag_name"]) < version(tag), "Refuse downgrade")
-    if previous is None:
+    source = m.get("promoteFrom")
+    if source:
+        check(previous is not None and not previous["draft"] and previous["target_commitish"] == source,
+              "Expected an existing published candidate from the specified commit")
+        ref = api("/git/ref/tags/" + tag)["object"]
+        check(ref["type"] == "commit" and ref["sha"] == source, "Candidate tag moved")
+        path = "/releases/" + str(previous["id"])
+        current = api(path)
+        check(current["target_commitish"] == source, "Candidate changed")
+        verify_assets(current, tag, expected, False, current["prerelease"])
+        if current["prerelease"]:
+            check(api("/branches/main")["commit"]["sha"] == sha, "Superseded request")
+            latest = api("/releases/latest")
+            check(version(latest["tag_name"]) < version(tag), "Refuse downgrade")
+            # Promote the verified assets in place without moving the tag or uploading new files.
+            gh("api", "--method", "PATCH", API + path, "-F", "prerelease=false",
+               "-f", "make_latest=true", "-f", "name=" + title, "-f", "body=" + notes)
+        else:
+            check(current["body"] == notes and current["name"] == title, "Different published release")
+    elif previous is None:
         gh("release", "create", tag, str(exe), str(sums), "-R", REPO, "--draft", "--target", sha,
            "--title", title, "--notes", notes)
         previous = next(r for r in api("/releases?per_page=100") if r["tag_name"] == tag)
-    check(previous["target_commitish"] == sha, "Version already used by another commit")
+    check(previous["target_commitish"] == (source or sha), "Version already used by another commit")
     if previous["draft"]:
         path = "/releases/" + str(previous["id"])
         retry(lambda: verify_assets(api(path), tag, expected, True))
