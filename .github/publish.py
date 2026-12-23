@@ -34,7 +34,8 @@ def version(tag):
 
 def validate(m):
     version("v" + m["version"])
-    check(m["channel"] in {"release-candidate", "stable"} and m["publishLatest"] is True, "Check channel")
+    check(type(m["publishLatest"]) is bool and m["channel"] in {"release-candidate", "stable"}, "Check channel")
+    check(m["publishLatest"] or m["channel"] == "release-candidate", "Only candidates can use preview")
     check(re.fullmatch("[a-f0-9]{64}", m["sha256"]), "Bad checksum")
     check(0 < m["size"] <= 2**30 and 1 <= len(m["parts"]) <= 512, "Bad size")
     for p in m["parts"]:
@@ -54,8 +55,8 @@ def assemble(m, exe):
     check(digest.hexdigest() == m["sha256"], "Installer SHA-256 mismatch")
 
 
-def verify_assets(release, tag, expected, draft):
-    check(release["tag_name"] == tag and release["draft"] is draft and release["prerelease"] is False, "Wrong release")
+def verify_assets(release, tag, expected, draft, preview=False):
+    check(release["tag_name"] == tag and release["draft"] is draft and release["prerelease"] is preview, "Wrong release")
     assets = release["assets"]
     check(len(assets) == len(expected) and {a["name"] for a in assets} == set(expected), "Wrong asset list")
     for a in assets:
@@ -86,6 +87,8 @@ def publish(m, folder):
     title = "Ontek Labs " + m["version"] + (" — Release Candidate" if rc else "")
     notes = ("Тестовый выпуск (Release Candidate).\n\n" if rc else "") + m["notes"]
     check(api("/branches/main")["commit"]["sha"] == sha, "Superseded request")
+    preview = not m["publishLatest"]
+    prior = api("/releases/latest")["tag_name"] if preview else None
     releases = api("/releases?per_page=100")
     previous = next((r for r in releases if r["tag_name"] == tag), None)
     for r in releases:
@@ -100,13 +103,17 @@ def publish(m, folder):
         path = "/releases/" + str(previous["id"])
         retry(lambda: verify_assets(api(path), tag, expected, True))
         check(api("/branches/main")["commit"]["sha"] == sha, "Superseded request")
-        gh("api", "--method", "PATCH", API + path, "-F", "draft=false", "-F", "prerelease=false",
-           "-f", "make_latest=true")
+        gh("api", "--method", "PATCH", API + path, "-F", "draft=false", "-F", "prerelease=" + str(preview).lower(),
+           "-f", "make_latest=" + str(not preview).lower())
 
     def public_check():
         latest = json.loads(subprocess.check_output(["curl", "-fsS", "--max-time", "25",
             "https://api.github.com/" + API + "/releases/latest"]))
-        verify_assets(latest, tag, expected, False)
+        if preview:
+            check(latest["tag_name"] == prior, "Unexpected stable release change")
+            verify_assets(api("/releases/tags/" + tag), tag, expected, False, True)
+        else:
+            verify_assets(latest, tag, expected, False)
 
     retry(public_check)
     download = "https://github.com/" + REPO + "/releases/download/" + tag + "/" + exe.name
@@ -115,7 +122,7 @@ def publish(m, folder):
                     "-o", str(copy), download], check=True)
     with copy.open("rb") as f:
         check(hashlib.file_digest(f, "sha256").hexdigest() == m["sha256"], "Bad public download")
-    print("Verified public latest:", tag, exe.name, m["size"], m["sha256"])
+    print("Verified public preview:" if preview else "Verified public latest:", tag, exe.name, m["size"], m["sha256"])
 
 
 if __name__ == "__main__":
