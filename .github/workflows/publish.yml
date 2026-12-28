@@ -21,3 +21,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/publish.py
+  verify-origin:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Match the published installer to the verified release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version | select(test("^[0-9]+([.][0-9]+){3}$"))' .github/release.json)
+          hash=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' .github/release.json)
+          name="ONTEK-Labs-$version-win-x64-Setup.exe"
+          curl -fLsS --retry 4 --max-time 100 --proto '=https' -o "$name" "https://github.com/Dangergrow/ONTEK-Labs-Releases/releases/download/v$version/$name"
+          printf '%s  %s\n' "$hash" "$name" | sha256sum -c -
+          echo "installer=$name" >> "$GITHUB_ENV"
+      - name: Attest the file verified by this public release workflow
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: '${{ env.installer }}'
+          create-storage-record: false
+      - name: Verify the release attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3 4; do
+            if gh attestation verify "$installer" --repo "$GITHUB_REPOSITORY"; then exit 0; fi
+            sleep 5
+          done
+          exit 1
