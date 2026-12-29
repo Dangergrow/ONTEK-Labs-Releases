@@ -1,0 +1,38 @@
+name: Keep two Windows releases
+on:
+  workflow_run:
+    workflows: ['Publish Windows release']
+    branches: [main]
+    types: [completed]
+  push:
+    branches: [main]
+    paths: ['.github/retain.py', '.github/workflows/retain.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ontek-windows-retention
+  cancel-in-progress: false
+jobs:
+  retain:
+    if: >-
+      github.repository == 'Dangergrow/ONTEK-Labs-Releases' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.path == '.github/workflows/publish.yml'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test release selection
+        run: python3 .github/test_retain.py
+      - name: Verify both downloads and remove older Windows releases and their tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/retain.py
